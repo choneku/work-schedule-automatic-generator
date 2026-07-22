@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>임상병리사 근무표</title>
+
+<!--
+  ============================================================
+  코드가 처음이신 분을 위한 안내
+  ============================================================
+  이 파일 하나가 "웹앱 전체"입니다. 위에서 아래로 3부분으로
+  이루어져 있어요.
+    1) <style>  ...</style>   : 화면 디자인(색, 크기, 배치)
+    2) <body>   ...</body>    : 화면에 보이는 뼈대 (글자, 버튼, 표 틀)
+    3) <script> ...</script>  : 실제 동작 (버튼 누르면 뭘 할지,
+                                 Supabase에서 데이터를 가져오고 저장하는 부분)
+  수정하고 싶은 게 생기면 Ctrl+F로 관련 한글 주석을 찾아서
+  그 근처만 고치시면 됩니다.
+-->
+
+<style>
+  :root{
+    --navy:#1b3a5c; --navy-light:#2c5282; --bg:#f4f6f8; --line:#e2e6ea;
+    --duty:#fde2e2; --morning:#e6f4ea; --regular:#e8f0fe; --late:#fff4e0;
+    --off:#f1f1f1; --leave:#f3e8ff; --field:#e0f7fa;
+  }
+  *{box-sizing:border-box; font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif;}
+  body{margin:0; background:var(--bg); color:#1a1a1a;}
+  header{background:var(--navy); color:white; padding:14px 20px; display:flex; justify-content:space-between; align-items:center;}
+  header h1{font-size:18px; margin:0;}
+  nav{display:flex; gap:6px; background:var(--navy-light); padding:0 16px;}
+  nav button{background:none; border:none; color:#dce6f0; padding:12px 16px; cursor:pointer; font-size:14px; border-bottom:3px solid transparent;}
+  nav button.active{color:white; border-bottom:3px solid #fff;}
+  main{padding:20px; max-width:1200px; margin:0 auto;}
+  .card{background:white; border:1px solid var(--line); border-radius:8px; padding:18px; margin-bottom:16px;}
+  h2{font-size:16px; margin-top:0; color:var(--navy);}
+  table{border-collapse:collapse; width:100%; font-size:13px;}
+  th,td{border:1px solid var(--line); padding:6px 8px; text-align:center;}
+  th{background:#fafbfc;}
+  input,select,button,textarea{font-size:14px; padding:6px 8px; border:1px solid #ccc; border-radius:4px;}
+  button.primary{background:var(--navy); color:white; border:none; cursor:pointer; padding:8px 14px;}
+  button.primary:hover{background:var(--navy-light);}
+  button.ghost{background:white; border:1px solid var(--navy); color:var(--navy); cursor:pointer;}
+  .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px;}
+  .hidden{display:none !important;}
+  .shift-cell{cursor:pointer; font-weight:600;}
+  .shift-조출{background:var(--morning);}
+  .shift-정규{background:var(--regular);}
+  .shift-후출{background:var(--late);}
+  .shift-당직{background:var(--duty);}
+  .shift-토요단축{background:var(--regular);}
+  .shift-휴무{background:var(--off); color:#999;}
+  .shift-휴가{background:var(--leave);}
+  .shift-외근{background:var(--field);}
+  .staff-name-col{position:sticky; left:0; background:white; text-align:left; font-weight:600;}
+  .stat-badge{display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; margin-right:4px;}
+  #loginBox{max-width:360px; margin:80px auto;}
+  .msg{font-size:13px; color:#c0392b; margin-top:6px;}
+  .small{font-size:12px; color:#777;}
+</style>
+</head>
+<body>
+
+<!-- ============ 로그인 화면 ============ -->
+<div id="loginBox" class="card">
+  <h2>임상병리사 근무표 로그인</h2>
+  <div class="row"><input id="loginEmail" placeholder="이메일" style="width:100%"></div>
+  <div class="row"><input id="loginPw" type="password" placeholder="비밀번호" style="width:100%"></div>
+  <button class="primary" onclick="login()">로그인</button>
+  <div id="loginMsg" class="msg"></div>
+  <p class="small">계정은 Supabase 대시보드에서 담당자가 먼저 만들어 두어야 합니다. (아래 설명 참고)</p>
+</div>
+
+<!-- ============ 로그인 후 화면 ============ -->
+<div id="appBox" class="hidden">
+  <header>
+    <h1>임상병리사 근무표</h1>
+    <div>
+      <span id="whoami" class="small" style="color:#dce6f0;"></span>
+      <button class="ghost" style="margin-left:10px;" onclick="logout()">로그아웃</button>
+    </div>
+  </header>
+  <nav>
+    <button class="tabBtn active" data-tab="schedule">근무표</button>
+    <button class="tabBtn" data-tab="staff">직원관리</button>
+    <button class="tabBtn" data-tab="rules">요일규칙</button>
+    <button class="tabBtn" data-tab="requests">휴가/외근신청</button>
+    <button class="tabBtn" data-tab="stats">통계</button>
+  </nav>
+
+  <main>
+    <!-- ---------- 탭 1: 근무표 ---------- -->
+    <section id="tab-schedule">
+      <div class="card">
+        <div class="row">
+          <label>연도</label><input id="schYear" type="number" style="width:90px">
+          <label>월</label><input id="schMonth" type="number" min="1" max="12" style="width:60px">
+          <button class="ghost" onclick="loadScheduleTab()">조회</button>
+          <button class="primary managerOnly hidden" onclick="autoGenerate()">이번 달 자동 생성</button>
+          <span class="small">※ 자동 생성은 이미 저장된 휴가/외근/수동수정 내역은 건드리지 않습니다.</span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table id="schTable"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- 탭 2: 직원관리 ---------- -->
+    <section id="tab-staff" class="hidden">
+      <div class="card managerOnly">
+        <h2>직원 추가</h2>
+        <div class="row">
+          <input id="newName" placeholder="이름">
+          <input id="newEmpNo" placeholder="사번(선택)">
+          <label>입사일</label><input id="newHireDate" type="date">
+          <label>당직 가능일</label><input id="newDutyDate" type="date">
+          <select id="newRole"><option value="staff">일반직원</option><option value="manager">근무표담당자</option></select>
+          <button class="primary" onclick="addStaff()">추가</button>
+        </div>
+        <p class="small">당직 가능일을 비워두면 입사일+2개월로 자동 계산됩니다 (수습기간 기본값, 필요시 직접 수정하세요).</p>
+      </div>
+      <div class="card">
+        <h2>직원 목록</h2>
+        <table id="staffTable"></table>
+      </div>
+    </section>
+
+    <!-- ---------- 탭 3: 요일규칙 ---------- -->
+    <section id="tab-rules" class="hidden">
+      <div class="card">
+        <h2>요일별 필요 인원 설정</h2>
+        <p class="small">평일(월~금)은 조출/정규/후출 인원을, 토요일/일요일은 당직자 외 규칙이 고정되어 있어 별도 입력이 필요 없습니다.</p>
+        <table id="rulesTable"></table>
+        <button class="primary managerOnly hidden" style="margin-top:10px;" onclick="saveRules()">저장</button>
+      </div>
+    </section>
+
+    <!-- ---------- 탭 4: 휴가/외근 신청 ---------- -->
+    <section id="tab-requests" class="hidden">
+      <div class="card">
+        <h2>새 신청</h2>
+        <div class="row">
+          <select id="reqType"><option value="휴가">휴가</option><option value="외근">외근</option></select>
+          <label>시작일</label><input id="reqStart" type="date">
+          <label>종료일</label><input id="reqEnd" type="date">
+          <input id="reqReason" placeholder="사유(선택)" style="width:220px">
+          <button class="primary" onclick="submitRequest()">신청</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>신청 목록</h2>
+        <table id="requestsTable"></table>
+      </div>
+    </section>
+
+    <!-- ---------- 탭 5: 통계 ---------- -->
+    <section id="tab-stats" class="hidden">
+      <div class="card">
+        <div class="row">
+          <label>연도</label><input id="statYear" type="number" style="width:90px">
+          <button class="ghost" onclick="loadStats()">조회</button>
+        </div>
+        <table id="statsTable"></table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Supabase 공식 JS 라이브러리를 CDN에서 불러옵니다 -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* ============================================================
+   0. Supabase 연결 설정
+   ------------------------------------------------------------
+   Supabase 홈페이지 -> 프로젝트 생성 -> Settings -> API 메뉴에서
+   "Project URL"과 "anon public" 키를 복사해서 아래 두 줄에
+   붙여넣으세요. (이 키는 공개되어도 되는 키입니다. RLS 정책이
+   실제 보안을 담당합니다.)
+   ============================================================ */
+const SUPABASE_URL = "https://ynkavwvxygayizfzmniv.supabase.co/rest/v1/";
+const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlua2F2d3Z4eWdheWl6Znptbml2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ2OTQzMjMsImV4cCI6MjEwMDI3MDMyM30.QTZ3rxebsf25gS9N049muB0AQ7lkPkVRYj1SwYNVBE8";
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+/* 근무 형태 표시 순서와, 근무 시간 정보 (화면 표시/통계용) */
+const SHIFT_INFO = {
+  "조출":  {label:"조출(07-16)"},
+  "정규":  {label:"정규(08:30-17:30)"},
+  "후출":  {label:"후출(11-19)"},
+  "당직":  {label:"당직(24시간)"},
+  "토요단축": {label:"토요단축(08:30-12:30)"},
+  "휴무":  {label:"휴무"},
+  "휴가":  {label:"휴가"},
+  "외근":  {label:"외근"},
+};
+
+let CURRENT_STAFF = null; // 로그인한 사람의 staff 테이블 정보 (역할 판단용)
+let ALL_STAFF = [];       // 활성 직원 목록 캐시
+
+/* ============================================================
+   1. 로그인 / 로그아웃
+   ============================================================ */
+async function login(){
+  const email = document.getElementById('loginEmail').value.trim();
+  const password = document.getElementById('loginPw').value;
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  if(error){ document.getElementById('loginMsg').textContent = "로그인 실패: " + error.message; return; }
+  await afterLogin();
+}
+async function logout(){
+  await sb.auth.signOut();
+  location.reload();
+}
+async function afterLogin(){
+  const { data:{ user } } = await sb.auth.getUser();
+  if(!user) return;
+  const { data: me, error } = await sb.from('staff').select('*').eq('auth_user_id', user.id).single();
+  if(error || !me){
+    document.getElementById('loginMsg').textContent = "이 계정과 연결된 직원 정보가 없습니다. 담당자에게 문의하세요.";
+    return;
+  }
+  CURRENT_STAFF = me;
+  document.getElementById('loginBox').classList.add('hidden');
+  document.getElementById('appBox').classList.remove('hidden');
+  document.getElementById('whoami').textContent = `${me.name} (${me.role==='manager'?'근무표담당자':'일반직원'})`;
+  if(me.role === 'manager'){
+    document.querySelectorAll('.managerOnly').forEach(el=>el.classList.remove('hidden'));
+  }
+  const now = new Date();
+  document.getElementById('schYear').value = now.getFullYear();
+  document.getElementById('schMonth').value = now.getMonth()+1;
+  document.getElementById('statYear').value = now.getFullYear();
+
+  await loadAllStaff();
+  await loadScheduleTab();
+}
+
+// 페이지를 새로고침해도 로그인이 풀리지 않도록, 이미 로그인된 세션이 있는지 확인
+sb.auth.getSession().then(({data})=>{ if(data.session) afterLogin(); });
+
+/* 탭 전환 */
+document.querySelectorAll('.tabBtn').forEach(btn=>{
+  btn.addEventListener('click', ()=>{
+    document.querySelectorAll('.tabBtn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));
+    document.getElementById('tab-'+btn.dataset.tab).classList.remove('hidden');
+    if(btn.dataset.tab==='staff') loadStaffTab();
+    if(btn.dataset.tab==='rules') loadRulesTab();
+    if(btn.dataset.tab==='requests') loadRequestsTab();
+    if(btn.dataset.tab==='stats') loadStats();
+  });
+});
+
+/* ============================================================
+   2. 직원 관리
+   ============================================================ */
+async function loadAllStaff(){
+  const { data } = await sb.from('staff').select('*').eq('active', true).order('hire_date');
+  ALL_STAFF = data || [];
+}
+
+async function addStaff(){
+  const name = document.getElementById('newName').value.trim();
+  const hire = document.getElementById('newHireDate').value;
+  if(!name || !hire){ alert('이름과 입사일은 필수입니다.'); return; }
+  let dutyDate = document.getElementById('newDutyDate').value;
+  if(!dutyDate){
+    // 당직 가능일을 직접 안 정했으면 "입사일 + 2개월"을 기본값으로 자동 계산
+    const d = new Date(hire); d.setMonth(d.getMonth()+2);
+    dutyDate = d.toISOString().slice(0,10);
+  }
+  const { error } = await sb.from('staff').insert({
+    name, employee_no: document.getElementById('newEmpNo').value.trim(),
+    hire_date: hire, duty_eligible_date: dutyDate,
+    role: document.getElementById('newRole').value
+  });
+  if(error){ alert('추가 실패: '+error.message); return; }
+  document.getElementById('newName').value='';
+  await loadAllStaff();
+  await loadStaffTab();
+}
+
+async function loadStaffTab(){
+  const { data } = await sb.from('staff').select('*').order('hire_date');
+  const t = document.getElementById('staffTable');
+  const isMgr = CURRENT_STAFF && CURRENT_STAFF.role === 'manager';
+  let html = '<tr><th>이름</th><th>사번</th><th>입사일</th><th>당직가능일</th><th>역할</th><th>상태</th>' + (isMgr?'<th>저장</th>':'') + '</tr>';
+  (data||[]).forEach(s=>{
+    if(!isMgr){
+      // 담당자가 아니면 예전처럼 읽기 전용으로만 보여줍니다.
+      html += `<tr>
+        <td>${s.name}</td><td>${s.employee_no||'-'}</td><td>${s.hire_date}</td>
+        <td>${s.duty_eligible_date||'-'}</td>
+        <td>${s.role==='manager'?'담당자':'직원'}</td>
+        <td>${s.active?'재직':'비활성'}</td>
+      </tr>`;
+      return;
+    }
+    // 담당자는 역할/당직가능일/재직상태를 이 표에서 바로 고칠 수 있습니다.
+    html += `<tr data-staff-id="${s.id}">
+      <td>${s.name}</td><td>${s.employee_no||'-'}</td><td>${s.hire_date}</td>
+      <td><input type="date" class="editDutyDate" value="${s.duty_eligible_date||''}" style="width:140px"></td>
+      <td>
+        <select class="editRole">
+          <option value="staff" ${s.role==='staff'?'selected':''}>일반직원</option>
+          <option value="manager" ${s.role==='manager'?'selected':''}>근무표담당자</option>
+        </select>
+      </td>
+      <td>
+        <select class="editActive">
+          <option value="true" ${s.active?'selected':''}>재직</option>
+          <option value="false" ${!s.active?'selected':''}>비활성(퇴사 등)</option>
+        </select>
+      </td>
+      <td><button class="ghost" onclick="updateStaffRow('${s.id}')">저장</button></td>
+    </tr>`;
+  });
+  t.innerHTML = html;
+}
+
+/* 직원 한 명의 역할/당직가능일/재직상태를 저장합니다.
+   (담당자 <-> 일반직원 전환도 이 버튼으로 처리됩니다) */
+async function updateStaffRow(staffId){
+  const row = document.querySelector(`#staffTable tr[data-staff-id="${staffId}"]`);
+  const role = row.querySelector('.editRole').value;
+  const active = row.querySelector('.editActive').value === 'true';
+  const dutyDate = row.querySelector('.editDutyDate').value || null;
+
+  // 본인이 본인 역할을 담당자->일반직원으로 낮추는 경우, 실수 방지를 위해 한 번 더 확인
+  if(staffId === CURRENT_STAFF.id && role !== 'manager'){
+    if(!confirm('본인의 담당자 권한을 해제하려고 합니다. 계속하시겠습니까? (다른 담당자가 없으면 이후 이 화면에서 직원관리를 할 수 없게 됩니다)')) return;
+  }
+
+  const { error } = await sb.from('staff').update({
+    role, active, duty_eligible_date: dutyDate
+  }).eq('id', staffId);
+
+  if(error){ alert('저장 실패: ' + error.message); return; }
+  alert('저장되었습니다.');
+  await loadAllStaff();      // 근무표 화면에서 쓰는 직원 목록 캐시도 새로고침
+  await loadStaffTab();
+  if(staffId === CURRENT_STAFF.id){
+    // 본인 역할이 바뀐 경우, 화면 상단 표시와 메뉴 접근권한도 즉시 갱신
+    CURRENT_STAFF.role = role;
+    document.getElementById('whoami').textContent = `${CURRENT_STAFF.name} (${role==='manager'?'근무표담당자':'일반직원'})`;
+    document.querySelectorAll('.managerOnly').forEach(el=>{
+      role==='manager' ? el.classList.remove('hidden') : el.classList.add('hidden');
+    });
+  }
+}
+
+/* ============================================================
+   3. 요일별 규칙 (필요 인원)
+   ============================================================ */
+async function loadRulesTab(){
+  const { data } = await sb.from('weekday_rules').select('*').order('weekday');
+  const names = {0:'일요일',1:'월요일',2:'화요일',3:'수요일',4:'목요일',5:'금요일',6:'토요일'};
+  const t = document.getElementById('rulesTable');
+  let html = '<tr><th>요일</th><th>조출</th><th>정규</th><th>후출</th></tr>';
+  (data||[]).forEach(r=>{
+    const c = r.shift_counts || {};
+    if(r.weekday===0 || r.weekday===6){
+      html += `<tr><td>${names[r.weekday]}</td><td colspan="3" class="small">당직자 외 전원 ${r.weekday===0?'휴무':'토요단축(12:30 퇴근)'} - 별도 설정 불필요</td></tr>`;
+    } else {
+      html += `<tr data-weekday="${r.weekday}">
+        <td>${names[r.weekday]}</td>
+        <td><input type="number" class="ruleInput" data-shift="조출" value="${c['조출']||0}" style="width:60px"></td>
+        <td><input type="number" class="ruleInput" data-shift="정규" value="${c['정규']||0}" style="width:60px"></td>
+        <td><input type="number" class="ruleInput" data-shift="후출" value="${c['후출']||0}" style="width:60px"></td>
+      </tr>`;
+    }
+  });
+  t.innerHTML = html;
+}
+
+async function saveRules(){
+  const rows = document.querySelectorAll('#rulesTable tr[data-weekday]');
+  for(const row of rows){
+    const weekday = parseInt(row.dataset.weekday);
+    const counts = {};
+    row.querySelectorAll('.ruleInput').forEach(inp=>{ counts[inp.dataset.shift] = parseInt(inp.value)||0; });
+    await sb.from('weekday_rules').update({ shift_counts: counts }).eq('weekday', weekday);
+  }
+  alert('저장되었습니다.');
+}
+
+/* ============================================================
+   4. 근무표 (조회 + 자동생성 + 수동수정)
+   ============================================================ */
+function daysInMonth(y,m){ return new Date(y, m, 0).getDate(); } // m: 1~12
+
+async function loadScheduleTab(){
+  const y = parseInt(document.getElementById('schYear').value);
+  const m = parseInt(document.getElementById('schMonth').value);
+  const first = `${y}-${String(m).padStart(2,'0')}-01`;
+  const last = `${y}-${String(m).padStart(2,'0')}-${String(daysInMonth(y,m)).padStart(2,'0')}`;
+
+  const { data: sched } = await sb.from('schedule').select('*').gte('work_date', first).lte('work_date', last);
+  const map = {}; // map[staff_id][date] = shift_type
+  (sched||[]).forEach(row=>{
+    map[row.staff_id] = map[row.staff_id] || {};
+    map[row.staff_id][row.work_date] = row;
+  });
+
+  const nDays = daysInMonth(y,m);
+  const weekdayNames = ['일','월','화','수','목','금','토'];
+  let html = '<tr><th class="staff-name-col">이름</th>';
+  for(let d=1; d<=nDays; d++){
+    const wd = new Date(y, m-1, d).getDay();
+    html += `<th>${d}<br><span class="small">${weekdayNames[wd]}</span></th>`;
+  }
+  html += '</tr>';
+
+  ALL_STAFF.forEach(s=>{
+    html += `<tr><td class="staff-name-col">${s.name}</td>`;
+    for(let d=1; d<=nDays; d++){
+      const dateStr = `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+      const cell = map[s.id] && map[s.id][dateStr];
+      const shift = cell ? cell.shift_type : '';
+      const cls = shift ? `shift-cell shift-${shift}` : 'shift-cell';
+      html += `<td class="${cls}" onclick="editCell('${s.id}','${dateStr}','${shift}')">${shift||'-'}</td>`;
+    }
+    html += '</tr>';
+  });
+  document.getElementById('schTable').innerHTML = html;
+}
+
+async function editCell(staffId, dateStr, current){
+  if(!CURRENT_STAFF || CURRENT_STAFF.role !== 'manager') return; // 담당자만 수정 가능
+  const options = Object.keys(SHIFT_INFO);
+  const choice = prompt('근무 형태를 입력하세요 (' + options.join(', ') + ')\n비워두면 삭제됩니다.', current);
+  if(choice === null) return;
+  if(choice.trim() === ''){
+    await sb.from('schedule').delete().eq('staff_id', staffId).eq('work_date', dateStr);
+  } else if(options.includes(choice.trim())){
+    await sb.from('schedule').upsert({
+      staff_id: staffId, work_date: dateStr, shift_type: choice.trim(),
+      is_manual_override: true, note: '담당자 수동 수정', updated_by: CURRENT_STAFF.id, updated_at: new Date().toISOString()
+    }, { onConflict: 'staff_id,work_date' });
+  } else {
+    alert('올바른 근무 형태가 아닙니다.'); return;
+  }
+  await loadScheduleTab();
+}
+
+/* ------------------------------------------------------------
+   자동 생성 로직
+   ------------------------------------------------------------
+   말로 풀면 이렇습니다.
+   1) 이번 달 날짜를 하루씩 순서대로 봅니다.
+   2) 그 날짜에 이미 "휴가/외근/수동수정"으로 저장된 사람은
+      건드리지 않고 그대로 둡니다 (자동생성이 덮어쓰지 않음).
+   3) 당직자를 뽑습니다: 당직 가능일이 지난 사람 중에서,
+      "지금까지 당직을 가장 적게 한 사람"을 우선으로 고릅니다
+      (공정하게 돌아가도록). 전날 당직자는 오늘 자동 휴무이므로
+      후보에서 제외합니다.
+   4) 평일이면 남은 사람들을 조출/정규/후출 필요 인원만큼
+      순서대로 나눠 배정합니다.
+   5) 토요일이면 당직자 외 전원 "토요단축", 일요일이면
+      당직자 외 전원 "휴무" 로 저장합니다.
+   6) 당직 다음날은 그 사람만 "휴무"로 자동 저장합니다.
+------------------------------------------------------------ */
+async function autoGenerate(){
+  if(!confirm('이번 달 근무표를 자동으로 생성합니다. 이미 저장된 휴가/외근/수동수정 내역은 유지됩니다. 계속할까요?')) return;
+
+  const y = parseInt(document.getElementById('schYear').value);
+  const m = parseInt(document.getElementById('schMonth').value);
+  const nDays = daysInMonth(y,m);
+
+  const { data: rulesData } = await sb.from('weekday_rules').select('*');
+  const rulesByWeekday = {}; (rulesData||[]).forEach(r=>rulesByWeekday[r.weekday]=r);
+
+  // 이번 달 기존 배정(휴가/외근/수동수정) 불러오기 - 덮어쓰지 않기 위함
+  const first = `${y}-${String(m).padStart(2,'0')}-01`;
+  const last = `${y}-${String(m).padStart(2,'0')}-${String(nDays).padStart(2,'0')}`;
+  const { data: existing } = await sb.from('schedule').select('*').gte('work_date', first).lte('work_date', last);
+  const lockedMap = {}; // lockedMap[date][staffId] = shift_type  (휴가/외근/수동수정 등 건드리면 안되는 것)
+  (existing||[]).forEach(row=>{
+    if(row.is_manual_override || row.shift_type==='휴가' || row.shift_type==='외근'){
+      lockedMap[row.work_date] = lockedMap[row.work_date] || {};
+      lockedMap[row.work_date][row.staff_id] = row.shift_type;
+    }
+  });
+
+  // 당직 누적 횟수 (공정 배분을 위해, 최근 3개월 실적을 기준으로 계산)
+  const threeMonthsAgo = new Date(y, m-4, 1).toISOString().slice(0,10);
+  const { data: recentDuty } = await sb.from('schedule').select('staff_id, work_date').eq('shift_type','당직').gte('work_date', threeMonthsAgo);
+  const dutyCount = {};
+  ALL_STAFF.forEach(s=>dutyCount[s.id]=0);
+  (recentDuty||[]).forEach(r=>{ dutyCount[r.staff_id] = (dutyCount[r.staff_id]||0) + 1; });
+
+  const inserts = []; // 최종적으로 저장할 목록
+  let lastDutyStaffId = null;
+
+  for(let d=1; d<=nDays; d++){
+    const dateStr = `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    const wd = new Date(y, m-1, d).getDay(); // 0=일 ... 6=토
+    const locked = lockedMap[dateStr] || {};
+
+    // 오늘 당직 가능한 후보: 당직가능일 지났고, 오늘 이미 휴가/외근 아니고, 어제 당직도 아닌 사람
+    const candidates = ALL_STAFF.filter(s=>{
+      if(locked[s.id]) return false;
+      if(s.id === lastDutyStaffId) return false; // 전날 당직자는 오늘 자동 휴무 대상
+      if(!s.duty_eligible_date || s.duty_eligible_date > dateStr) return false; // 수습기간 중이면 제외
+      return true;
+    });
+    candidates.sort((a,b)=>(dutyCount[a.id]||0) - (dutyCount[b.id]||0)); // 당직 적게 한 사람 먼저
+    const dutyStaff = candidates[0];
+
+    if(dutyStaff){
+      inserts.push({ staff_id: dutyStaff.id, work_date: dateStr, shift_type:'당직', is_manual_override:false, updated_at:new Date().toISOString() });
+      dutyCount[dutyStaff.id] = (dutyCount[dutyStaff.id]||0) + 1;
+    }
+
+    // 전날 당직자는 오늘 자동 휴무
+    if(lastDutyStaffId && !locked[lastDutyStaffId]){
+      inserts.push({ staff_id: lastDutyStaffId, work_date: dateStr, shift_type:'휴무', is_manual_override:false, updated_at:new Date().toISOString() });
+    }
+
+    // 오늘 이미 배정된(당직/전날당직휴무/휴가/외근/수동) 사람 제외한 나머지 인원
+    const alreadyAssigned = new Set([dutyStaff?dutyStaff.id:null, lastDutyStaffId, ...Object.keys(locked)]);
+    const remaining = ALL_STAFF.filter(s=>!alreadyAssigned.has(s.id));
+
+    if(wd === 0){ // 일요일: 당직자 외 전원 휴무
+      remaining.forEach(s=> inserts.push({ staff_id:s.id, work_date:dateStr, shift_type:'휴무', is_manual_override:false, updated_at:new Date().toISOString() }));
+    } else if(wd === 6){ // 토요일: 당직자 외 전원 토요단축
+      remaining.forEach(s=> inserts.push({ staff_id:s.id, work_date:dateStr, shift_type:'토요단축', is_manual_override:false, updated_at:new Date().toISOString() }));
+    } else { // 평일: 요일규칙에 맞춰 조출/정규/후출 순서대로 배분
+      const counts = (rulesByWeekday[wd] && rulesByWeekday[wd].shift_counts) || {};
+      let idx = 0;
+      const order = [];
+      ['조출','정규','후출'].forEach(shift=>{
+        for(let i=0;i<(counts[shift]||0);i++) order.push(shift);
+      });
+      remaining.forEach(s=>{
+        const shift = order[idx] || '정규'; // 규칙에 정의된 인원보다 사람이 많으면 남는 사람은 기본 정규로
+        inserts.push({ staff_id:s.id, work_date:dateStr, shift_type:shift, is_manual_override:false, updated_at:new Date().toISOString() });
+        idx++;
+      });
+    }
+
+    lastDutyStaffId = dutyStaff ? dutyStaff.id : null;
+  }
+
+  // 실제 저장 (locked된 항목은 건드리지 않으므로 여기 목록에 애초에 없음)
+  const { error } = await sb.from('schedule').upsert(inserts, { onConflict: 'staff_id,work_date' });
+  if(error){ alert('자동 생성 중 오류: ' + error.message); return; }
+  alert('자동 생성이 완료되었습니다. 셀을 클릭하면 언제든 수동으로 고칠 수 있습니다.');
+  await loadScheduleTab();
+}
+
+/* ============================================================
+   5. 휴가 / 외근 신청
+   ============================================================ */
+async function submitRequest(){
+  const start = document.getElementById('reqStart').value;
+  const end = document.getElementById('reqEnd').value;
+  if(!start || !end){ alert('시작일과 종료일을 입력하세요.'); return; }
+  const { error } = await sb.from('requests').insert({
+    staff_id: CURRENT_STAFF.id,
+    request_type: document.getElementById('reqType').value,
+    start_date: start, end_date: end,
+    reason: document.getElementById('reqReason').value
+  });
+  if(error){ alert('신청 실패: '+error.message); return; }
+  alert('신청되었습니다. 담당자 승인 후 근무표에 반영됩니다.');
+  await loadRequestsTab();
+}
+
+async function loadRequestsTab(){
+  let query = sb.from('requests').select('*, staff:staff_id(name)').order('created_at', {ascending:false});
+  if(CURRENT_STAFF.role !== 'manager') query = query.eq('staff_id', CURRENT_STAFF.id);
+  const { data } = await query;
+  let html = '<tr><th>이름</th><th>구분</th><th>기간</th><th>사유</th><th>상태</th>' + (CURRENT_STAFF.role==='manager'?'<th>처리</th>':'') + '</tr>';
+  (data||[]).forEach(r=>{
+    html += `<tr>
+      <td>${r.staff?.name||'-'}</td><td>${r.request_type}</td>
+      <td>${r.start_date} ~ ${r.end_date}</td><td>${r.reason||'-'}</td>
+      <td>${r.status}</td>`;
+    if(CURRENT_STAFF.role==='manager'){
+      html += r.status==='대기'
+        ? `<td><button class="ghost" onclick="reviewRequest('${r.id}','승인')">승인</button>
+             <button class="ghost" onclick="reviewRequest('${r.id}','거절')">거절</button></td>`
+        : '<td>-</td>';
+    }
+    html += '</tr>';
+  });
+  document.getElementById('requestsTable').innerHTML = html;
+}
+
+async function reviewRequest(id, decision){
+  const { data: req } = await sb.from('requests').select('*').eq('id', id).single();
+  await sb.from('requests').update({
+    status: decision, reviewed_by: CURRENT_STAFF.id, reviewed_at: new Date().toISOString()
+  }).eq('id', id);
+
+  if(decision === '승인'){
+    // 승인되면 해당 기간 전체를 schedule에 "휴가" 또는 "외근"으로 덮어씁니다.
+    const inserts = [];
+    let d = new Date(req.start_date);
+    const endD = new Date(req.end_date);
+    while(d <= endD){
+      inserts.push({
+        staff_id: req.staff_id, work_date: d.toISOString().slice(0,10),
+        shift_type: req.request_type, is_manual_override: true,
+        note: `${req.request_type} 승인 반영`, updated_by: CURRENT_STAFF.id, updated_at: new Date().toISOString()
+      });
+      d.setDate(d.getDate()+1);
+    }
+    await sb.from('schedule').upsert(inserts, { onConflict: 'staff_id,work_date' });
+  }
+  await loadRequestsTab();
+  await loadScheduleTab();
+}
+
+/* ============================================================
+   6. 통계 (직원별 월별/연도별 근무일수)
+   ============================================================ */
+async function loadStats(){
+  const y = parseInt(document.getElementById('statYear').value);
+  const first = `${y}-01-01`, last = `${y}-12-31`;
+  const { data } = await sb.from('schedule').select('staff_id, work_date, shift_type').gte('work_date', first).lte('work_date', last);
+
+  // count[staffId][shiftType] = 횟수
+  const count = {};
+  ALL_STAFF.forEach(s=> count[s.id] = {조출:0, 정규:0, 후출:0, 당직:0, 토요단축:0, 휴가:0, 외근:0});
+  (data||[]).forEach(row=>{
+    if(count[row.staff_id] && count[row.staff_id][row.shift_type] !== undefined){
+      count[row.staff_id][row.shift_type]++;
+    }
+  });
+
+  let html = '<tr><th>이름</th><th>조출</th><th>정규</th><th>후출</th><th>당직</th><th>토요단축</th><th>휴가</th><th>외근</th></tr>';
+  ALL_STAFF.forEach(s=>{
+    const c = count[s.id];
+    html += `<tr><td class="staff-name-col">${s.name}</td><td>${c.조출}</td><td>${c.정규}</td><td>${c.후출}</td><td>${c.당직}</td><td>${c.토요단축}</td><td>${c.휴가}</td><td>${c.외근}</td></tr>`;
+  });
+  document.getElementById('statsTable').innerHTML = html;
+}
+</script>
+</body>
+</html>
